@@ -1,0 +1,18 @@
+# Local persistence and private configuration
+/data/
+/.tmp/
+/.env
+/.env.*
+!/.env.example
+*.log
+*.pid
+# Local build outputs
+/bin/
+/dist/
+/testpilot-go
+*.test
+coverage.out
+# Editors / system
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,25 @@
+name: Go CI
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go formatting
+        run: |
+          files=$(gofmt -l .)
+          test -z "$files" || (printf '%s\n' "$files" && exit 1)
+      - name: Static analysis
+        run: go vet ./...
+      - name: Tests (race detector)
+        run: go test -race -count=1 ./...
+      - name: Compile
+        run: CGO_ENABLED=0 go build -o testpilot .
