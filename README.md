@@ -14,6 +14,15 @@
 
 ---
 
+## 测试 Agent 与 Bug 工单
+
+[快速试跑与配置指南](docs/AGENT.md) · 兼容原有本地数据，模型服务可选。使用 Groq 时，保留 AI_CHAT_URL 为空，只需在服务端设置 GROQ_API_KEY 即可启用 GPT-OSS 120B 预设。在「测试 Agent」点「测试连接」验证后，勾选「使用模型服务」。
+
+- **生成用例**　输入 OpenAPI JSON 或简写定义，配置模型后可直接描述测试需求。在导入前审核并修改草稿。
+- **自主执行**　勾选用例后，按 JSON 依赖、优先级和模型建议选择下一步，支持动态 ID 和 Bearer 引用。
+- **失败诊断**　查看预期与实际响应状态、耗时、历史失败次数和受控复测结果。启用模型后可获得综合分析。
+- **站内工单**　自动记录复现信息、合并同类重复失败并追踪处理进度。执行详情支持补建。
+
 ## ✨ 项目预览
 
 ![TestPilot dashboard — preview using example data](docs/screenshots/dashboard-preview.png)
@@ -101,22 +110,6 @@ make build
 
 不使用 `make` 时可直接运行 `go build -o testpilot .`。
 
-## 📦 上传到你的 GitHub
-
-以下仅用于你**新建空仓库**的情况；请先在 GitHub 创建一个名为 `testpilot-go` 的空仓库（建议公开），**不要勾选自动创建 README**，因为本项目已经自带完整文档。
-
-```bash
-# 在解压后的 testpilot-go 目录下运行
-git init
-git add .
-git commit -m "feat: launch TestPilot Go testing platform"
-git branch -M main
-git remote add origin https://github.com/gandofv/testpilot-go.git
-git push -u origin main
-```
-
-如果你选择不同的仓库名或 GitHub 用户名，请同步修改 `go.mod` 模块路径和 `main.go` 的内部模块 import。**不要提交** `.env`、`data/`、生成的报告或其他包含凭据的数据。
-
 ## 🧪 从零跑通第一条自动化测试
 
 1. 用管理员账号登录，在工作台查看初始化示例数据。
@@ -144,7 +137,7 @@ TEST_TARGET_ALLOWLIST='http://localhost:8080,http://127.0.0.1:9000' \
   go run .
 ```
 
-**注意**：该引擎当前仅支持基础 HTTP 请求与响应断言；复杂鉴权、动态参数提取、测试前后置步骤、并发性能压测和插件化执行器尚未实现。界面中的人工“测试步骤”只用于记录操作说明，不会自动转为脚本执行。
+引擎支持状态码、响应子串断言、同源 JSON 输出引用及动态 Bearer。复杂鉴权、自定义前后置脚本、性能压测和插件化执行器尚未实现。界面中的人工“测试步骤”只用于记录操作说明，不会自动转为脚本执行。
 
 ## 🏗 架构设计
 
@@ -153,6 +146,10 @@ flowchart TD
     UI[响应式 Web UI\nHTML / CSS / JavaScript] --> API[Go HTTP API\nnet/http]
     API --> Auth[会话认证 / RBAC]
     API --> Store[Copy-on-write JSON Store]
+    API --> Agent[Test Agent]
+    Agent --> Model[Optional model service]
+    Agent --> Runner
+    Agent --> Store
     API --> Runner[HTTP Case Runner]
     Runner --> Targets[允许列表内的测试服务]
     Runner --> Events[SSE / WebSocket Event Hub]
@@ -228,7 +225,7 @@ testpilot-go/
 }
 ```
 
-Excel/CSV 导入的字段依次为：`Name, SuiteID, Priority, Type, Method, URL, ExpectedStatus, Contains, Body, Description`。优先从平台导出文件作为模板。
+Excel/CSV 导入的字段依次为：`Name, SuiteID, Priority, Type, Method, URL, ExpectedStatus, Contains, Body, Description, Alias, BearerRef`。优先从平台导出文件作为模板。
 
 ## 🔐 安全设计与使用边界
 
@@ -260,7 +257,7 @@ CI 在 GitHub Actions 中运行格式检查、静态分析、race detector 测�
 
 - [ ] 数据访问层改为 MySQL / PostgreSQL，支持迁移与备份
 - [ ] Vue 3 + TypeScript 前端升级和组件级测试
-- [ ] HTTP 用例支持自定义 Headers、变量提取与接口依赖
+- [ ] HTTP 用例支持任意自定义 Headers、数组路径和复杂断言
 - [ ] 真正的定时调度、并发 Worker Pool、任务取消与重试
 - [ ] Docker 隔离执行及 Pytest / JMeter 插件
 - [ ] Jenkins / GitHub Actions 执行触发和外部报告收集
@@ -269,7 +266,7 @@ CI 在 GitHub Actions 中运行格式检查、静态分析、race detector 测�
 
 ## 📋 项目实施报告
 
-功能完成情况、关键设计选择、测试证据、已知限制与后续建议见：**[docs/IMPLEMENTATION_REPORT.md](docs/IMPLEMENTATION_REPORT.md)**。
+基础版本的设计与测试记录见 **[docs/IMPLEMENTATION_REPORT.md](docs/IMPLEMENTATION_REPORT.md)**。
 
 ---
 

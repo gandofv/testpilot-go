@@ -276,9 +276,9 @@ func (a *App) casesExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cases := a.Store.Snapshot().Cases
-	rows := [][]string{{"Name", "SuiteID", "Priority", "Type", "Method", "URL", "ExpectedStatus", "Contains", "Body", "Description"}}
+	rows := [][]string{{"Name", "SuiteID", "Priority", "Type", "Method", "URL", "ExpectedStatus", "Contains", "Body", "Description", "Alias", "BearerRef"}}
 	for _, c := range cases {
-		rows = append(rows, []string{c.Name, strconv.FormatInt(c.SuiteID, 10), c.Priority, c.Type, c.Method, c.URL, strconv.Itoa(c.ExpectedStatus), c.ExpectContains, c.Body, c.Description})
+		rows = append(rows, []string{c.Name, strconv.FormatInt(c.SuiteID, 10), c.Priority, c.Type, c.Method, c.URL, strconv.Itoa(c.ExpectedStatus), c.ExpectContains, c.Body, c.Description, c.Alias, c.BearerRef})
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="testpilot-cases.%s"`, format))
 	if format == "csv" {
@@ -355,6 +355,12 @@ func (a *App) casesImport(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(row) > 9 {
 			c.Description = row[9]
+		}
+		if len(row) > 10 {
+			c.Alias = row[10]
+		}
+		if len(row) > 11 {
+			c.BearerRef = row[11]
 		}
 		if err := validateCase(c); err != nil {
 			fail(w, 400, fmt.Sprintf("第 %d 行: %s", i+2, err.Error()))

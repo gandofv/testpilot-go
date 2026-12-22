@@ -29,6 +29,8 @@ type Suite struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 type Case struct {
+	Alias          string    `json:"alias,omitempty"`
+	BearerRef      string    `json:"bearerRef,omitempty"`
 	ID             int64     `json:"id"`
 	SuiteID        int64     `json:"suiteId"`
 	Name           string    `json:"name"`
@@ -51,15 +53,19 @@ type Step struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 type Execution struct {
-	ID         int64      `json:"id"`
-	TaskID     int64      `json:"taskId"`
-	TaskName   string     `json:"taskName"`
-	Status     string     `json:"status"`
-	Total      int        `json:"total"`
-	Passed     int        `json:"passed"`
-	Failed     int        `json:"failed"`
-	StartedAt  time.Time  `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Agent      bool         `json:"agent,omitempty"`
+	Summary    string       `json:"summary,omitempty"`
+	Results    []CaseResult `json:"results,omitempty"`
+	Skipped    int          `json:"skipped,omitempty"`
+	ID         int64        `json:"id"`
+	TaskID     int64        `json:"taskId"`
+	TaskName   string       `json:"taskName"`
+	Status     string       `json:"status"`
+	Total      int          `json:"total"`
+	Passed     int          `json:"passed"`
+	Failed     int          `json:"failed"`
+	StartedAt  time.Time    `json:"startedAt"`
+	FinishedAt *time.Time   `json:"finishedAt,omitempty"`
 }
 type Log struct {
 	ID          int64     `json:"id"`
@@ -96,6 +102,7 @@ type PublicUser struct {
 func (u User) Public() PublicUser { return PublicUser{u.ID, u.Username, u.DisplayName, u.Role} }
 
 type Data struct {
+	Bugs       []Bug       `json:"bugs,omitempty"`
 	NextID     int64       `json:"nextId"`
 	Projects   []Project   `json:"projects"`
 	Tasks      []Task      `json:"tasks"`

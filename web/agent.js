@@ -1,0 +1,180 @@
+'use strict';
+
+const sample = 'GET /api/health 200 ok\nGET /api/not-found 404';
+let lab;
+function resetAgent(){
+  lab={probe:'',tab:'design',spec:'',base:'',task:0,suite:0,goal:'',drafts:[],notes:[],selected:new Set(),useAI:false,autoBug:true,retry:false,busy:false};
+}
+resetAgent();
+const checked = v => v?'checked':'';
+const opt = (id,label,selected)=>`<option value="${safe(id)}" ${id===selected?'selected':''}>${safe(label)}</option>`;
+const switchBox = (key,label) => `<label class="ag-check"><input type="checkbox" data-lab="${key}" ${checked(lab[key])}>${safe(label)}</label>`;
+const agButton=(key,label,icon)=>`<button class="btn primary" data-action="agent-${key}" ${lab.busy?'disabled':''}>${ico(icon,15)} ${lab.busy?'处理中…':label}</button>`;
+
+function agent(){
+  const {tasks,suites,agent:cfg}=state.data;
+  const task=tasks.find(t=>t.id===lab.task)||tasks[0];
+  if(!canEdit())return section('测试 Agent','当前账号可在执行记录中查阅诊断和工单。');
+  if(!task)return section('测试 Agent','请先创建测试任务。',button('create-task','新建任务'));
+  lab.task=task.id;
+  lab.base ||= cfg.targets?.[0]||'';
+  const sets=suites.filter(s=>s.projectId===task.projectId);
+  if(!sets.some(s=>s.id===lab.suite))lab.suite=sets[0]?.id||0;
+  const tabs=[['design','生成用例'],['run','自主执行']];
+  const model=cfg.model&&lab.useAI;
+  return `${section('测试 Agent','从接口定义生成草稿，审核后执行并追踪失败原因。',`<button class="btn" data-nav="bugs">${ico('layers')} Bug 工单</button>`)}
+  <div class="ag" ${lab.busy?'inert':''}>
+    <div class="panel ag-bar">
+      <label>测试任务<select data-lab="task">${tasks.map(t=>opt(t.id,projectName(t.projectId)+' / '+t.name+' · '+t.environment,lab.task)).join('')}</select></label>
+      <div class="ag-mode">
+        <b>${cfg.model?safe(cfg.model):'本地规则模式'}</b>
+        ${cfg.model?`<div class="ag-line">${switchBox('useAI','使用模型服务')}
+          <button type="button" class="btn secondary tiny" data-action="agent-check" title="向已配置的模型发送一次固定测试请求">测试连接</button></div>
+          <small role="status">${safe(lab.probe || '尚未验证 · 测试连接消耗 1 次请求')}</small>`:
+          '<small>启动时设置 GROQ_API_KEY 即可启用模型 · <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></small>'}
+      </div>
+    </div>
+    ${model?'<div class="ag-note">生成时会将输入文档发送至模型。执行时会发送目标、用例名和结果摘要，请使用脱敏测试数据。</div>':''}
+    <div class="ag-tabs">${tabs.map(([k,label])=>`<button data-action="agent-${k}" class="${lab.tab===k?'active':''}">${label}</button>`).join('')}</div>
+    ${lab.tab==='design'?designView(sets,model):runView(sets,task,model)}
+  </div>`;
+}
+
+function designView(sets,model){
+  const title=model?'测试需求或接口文档':'接口定义';
+  return `<div class="ag-grid">
+  ${panel(title,model?'可描述业务流程、边界条件与预期返回值':'支持 OpenAPI JSON 或每行一条接口定义',`
+    <div class="ag-form">
+    <label>导入到用例集<select data-lab="suite">${sets.map(s=>opt(s.id,s.name,lab.suite)).join('')||'<option>请先为该项目创建用例集</option>'}</select></label>
+    <label>测试地址<input data-lab="base" value="${safe(lab.base)}"></label>
+    <label>${model?'需求描述':'方法 /路径 状态码 [包含文本]'}<textarea rows="7" data-lab="spec" placeholder="${safe(sample)}">${safe(lab.spec)}</textarea></label>
+    <div class="ag-line"><button class="btn tiny" data-action="agent-sample">填入示例</button>
+    <label class="btn tiny">读取本地文件<input id="ag-file" type="file" accept=".txt,.json,.md" hidden></label></div>
+    ${agButton('generate','生成草稿','bolt')}</div>`)}
+  ${panel('审核草稿',`${lab.drafts.length} 条 · 导入前可修改任一字段`,`
+    ${lab.notes.map(n=>`<div class="ag-note">${safe(n)}</div>`).join('')}
+    ${lab.drafts.length?`<div class="ag-scroll">${lab.drafts.map(draftRow).join('')}</div>
+    ${agButton('import','导入勾选项并查看计划','check')}`:empty('等待生成','生成和导入均不会发出测试请求')}`)}
+  </div>`;
+}
+
+function draftRow(c,i){
+  const fields=[['name','用例名'],['priority','优先级'],['method','方法'],['expectedStatus','预期 HTTP'],['url','URL'],['expectContains','响应包含'],['alias','输出别名'],['bearerRef','Bearer 引用'],['body','请求体'],['description','说明与假设']];
+  return `<div class="ag-draft">
+  <label class="ag-check"><input type="checkbox" data-pick="${i}" ${checked(c.pick)}>${safe(c.name)}</label>
+  <details ${i===0?'open':''}><summary>${safe(c.url)} → ${safe(c.expectedStatus)}</summary>
+  <div class="ag-fields">${fields.map(([key,label])=>`<label class="${['url','body','description'].includes(key)?'wide':''}">${label}
+  ${key==='body'||key==='description'?`<textarea data-field="${key}" data-index="${i}">${safe(c[key])}</textarea>`:`<input data-field="${key}" data-index="${i}" value="${safe(c[key])}">`}</label>`).join('')}</div>
+  </details></div>`;
+}
+
+function runView(sets,task,model){
+  const cases=state.data.cases.filter(c=>sets.some(s=>s.id===c.suiteId));
+  return `<div class="ag-grid run">${panel('执行范围','仅运行已勾选的用例，最多 30 条',`
+  <div class="ag-scroll">${cases.map(c=>`<div class="ag-draft">
+    <label class="ag-check"><input type="checkbox" data-case="${c.id}" ${checked(lab.selected.has(c.id))}>${badge(c.priority)} ${safe(c.name)}</label>
+    <div class="ag-url"><strong>${safe(c.method)}</strong> ${safe(c.url)} → ${c.expectedStatus}</div>
+    <details><summary>请求与断言</summary>
+    <pre>${safe(JSON.stringify({body:c.body,contains:c.expectContains,alias:c.alias,bearerRef:c.bearerRef,description:c.description},null,2))}</pre></details>
+    </div>`).join('')||empty('当前项目还没有用例','请先生成或导入用例')}</div>`)}
+  ${panel('执行策略',model?'模型按目标与中间结果选择下一步':'按依赖关系和优先级执行',`<div class="ag-form">
+    ${model?`<label>测试目标<textarea data-lab="goal" placeholder="优先验证订单查询和状态变化">${safe(lab.goal)}</textarea></label>`:''}
+    ${switchBox('retry','对超时、连接失败和 5xx 进行只读复测')}
+    ${switchBox('autoBug','失败后自动创建或更新站内 Bug 工单')}
+    <div class="ag-note">缺失依赖将跳过。复测仅限 GET / HEAD，每条最多一次，每轮最多三次。首次失败始终保留。</div>
+    ${agButton('start','运行所选用例','play')}
+    <small>${safe(task.environment)} · 请求发往各用例的实际 URL</small></div>`)}
+  </div>`;
+}
+
+function diagnosis(e){
+  if(!e.results?.length)return '';
+  const failures=e.results.filter(r=>r.kind&& !['skipped','blocked','request'].includes(r.kind));
+  return `<div class="ag ag-results">${panel('执行诊断',`${e.agent?'Agent 调度':'常规执行'} · ${e.skipped||0} 条跳过 · 诊断为排查建议`,`
+    ${e.summary?`<div class="ag-note"><b>模型分析</b><br>${safe(e.summary)}</div>`:''}
+    ${e.results.map(r=>`<div class="ag-draft"><div class="ag-line">${badge(r.kind==='skipped'?'跳过':r.kind?'failed':'passed')}<b>#${r.caseId} ${safe(r.name)}</b>
+    <small>${safe(r.method)} · 预期 ${r.expected} / 实际 ${r.actual||'—'} · ${r.elapsedMs} ms ${r.contentType?` · ${safe(r.contentType)} · ${r.bytes} B`:''}</small></div>
+    ${r.kind?`<p>${safe(r.diagnosis)} ${safe(r.history)} ${safe(r.retry)}</p>`:''}</div>`).join('')}
+    <div class="ag-line">${failures.length&&canEdit()?`<button class="btn secondary" data-action="agent-file" data-id="${e.id}">补建失败工单</button>`:''}
+    <button class="btn" data-nav="bugs">查看 Bug 工单</button></div>`)}</div>`;
+}
+
+function bugs(){
+  const rows=filtered(state.data.agent.bugs||[],['title','evidence','advice']);
+  return `${section('Bug 工单','按任务、用例和失败特征合并。复现后自动重新打开。',button('reload','刷新','','pulse'))}
+    <div class="ag">${rows.map(b=>`<article class="panel ag-ticket"><div class="ag-line">
+    <b>#${b.id} · ${safe(b.title)}</b><small>出现 ${b.count} 次 · ${humanDate(b.updated)}</small>
+    <select aria-label="工单状态" data-bug="${b.id}" ${canEdit()?'':'disabled'}>${[['open','待处理'],['investigating','处理中'],['closed','已关闭']].map(([v,l])=>opt(v,l,b.status)).join('')}</select></div>
+    <p>${safe(b.evidence)}</p><div class="ag-note">${safe(b.advice)}</div>
+    <button class="btn tiny" data-action="open-run" data-id="${b.runId}">查看最近执行 #${b.runId}</button></article>`).join('')||empty('暂无匹配工单','在 Agent 运行时勾选自动建单，或在执行详情中补建')}</div>`;
+}
+
+document.addEventListener('input',ev=>{
+  const el=ev.target,d=el.dataset;
+  if(d.lab){
+    lab[d.lab]=el.type==='checkbox'?el.checked:['task','suite'].includes(d.lab)?Number(el.value):el.value;
+    if(d.lab==='task'){lab.goal='';lab.selected.clear();lab.drafts=[];lab.notes=[];render()}
+    if(d.lab==='useAI')render();
+  }
+  if(d.field)lab.drafts[d.index][d.field]=d.field==='expectedStatus'?Number(el.value):el.value;
+  if(d.pick!==undefined)lab.drafts[d.pick].pick=el.checked;
+  if(d.case)lab.selected[el.checked?'add':'delete'](Number(d.case));
+});
+document.addEventListener('change',async ev=>{
+  const el=ev.target;
+  try{
+    if(el.id==='ag-file'&&el.files[0]){
+      if(el.files[0].size>131072)throw Error('文件不能超过 128 KiB');
+      lab.spec=await el.files[0].text();render();
+    }
+    if(el.dataset.bug){
+      await api('/api/agent/bugs/'+el.dataset.bug,{method:'PUT',body:{status:el.value}});
+      await refresh();render();notify('工单已更新');
+    }
+  }catch(e){notify(e.message,'error');render()}
+});
+
+async function agentAction(action,id){
+  if(lab.busy)return;
+  const post=(path,body)=>api('/api/agent/'+path,{method:'POST',body});
+  if(action==='agent-design'||action==='agent-run'){lab.tab=action.slice(6);render();return}
+  if(action==='agent-sample'){lab.spec=lab.useAI?'生成两条独立的 GET 用例。/api/health 应返回 200 且包含 ok，/api/not-found 应返回 404。不要添加其他接口。':sample;render();return}
+  const current=lab;
+  lab.busy=true;
+  try{
+    if(action==='agent-check'){
+      current.probe='正在验证连接…';render();
+      try{
+        const check=await post('check',{});
+        current.probe=check.status==='ok'?'连接成功 · 已验证模型响应':'测试未通过';
+      }catch(err){current.probe=err.message}
+      return;
+    }
+    if(action==='agent-file'){
+      const result=await post('bugs/'+id,{});
+      await refresh();navigate('bugs');notify(`新增或更新 ${result.updated} 张工单`);return;
+    }
+    const {spec,base,useAI,goal,retry,autoBug,task,suite}=lab;
+    if(action==='agent-import'||action==='agent-generate')document.querySelectorAll('.ag select,.ag input,.ag textarea').forEach(el=>el.disabled=true);
+    if(action==='agent-generate'){
+      lab.drafts=[];lab.notes=[];render();
+      const res=await post('generate',{spec,base,useAI});
+      current.drafts=res.cases.map(c=>({...c,pick:true}));current.notes=res.notes||[];
+    }
+    if(action==='agent-import'){
+      const cases=lab.drafts.filter(c=>c.pick).map(({pick,...c})=>c);
+      if(!suite||!cases.length)throw Error('请选择用例集和要导入的草稿');
+      const added=await post('import',{suiteId:suite,cases});
+      current.selected=new Set(added.map(c=>c.id));current.drafts=[];current.notes=[];current.tab='run';
+      await refresh();notify(`已导入 ${added.length} 条用例`);
+    }
+    if(action==='agent-start'){
+      const cases=state.data.cases.filter(c=>lab.selected.has(c.id));
+      if(!cases.length)throw Error('请先勾选用例');
+      const writes=cases.filter(c=>!['GET','HEAD'].includes(c.method));
+      if(writes.length&&!confirm('以下写请求将实际发送，请确认测试环境和数据：\n'+writes.map(c=>c.method+' '+c.url).join('\n')))return;
+      const run=await post('run/'+task,{cases,goal,useAI,retry,autoBug,allowWrites:writes.length>0});
+      await showRun(run.id);
+    }
+  }finally{current.busy=false;if(state.page==='agent'&&current===lab)render()}
+}

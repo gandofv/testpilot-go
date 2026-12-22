@@ -17,6 +17,7 @@ import (
 )
 
 type App struct {
+	ai           modelClient
 	Store        *Store
 	ReportsDir   string
 	AllowTargets []string
@@ -76,7 +77,7 @@ func idParam(r *http.Request) (int64, error) {
 }
 func now() time.Time { return time.Now().UTC() }
 func NewApp(s *Store, reportDir string, allowTargets []string) *App {
-	return &App{Store: s, ReportsDir: reportDir, AllowTargets: allowTargets, sessions: map[string]session{}, events: NewEventHub(), active: map[int64]bool{}}
+	return &App{ai: configuredModel(), Store: s, ReportsDir: reportDir, AllowTargets: allowTargets, sessions: map[string]session{}, events: NewEventHub(), active: map[int64]bool{}}
 }
 func (a *App) Route() http.Handler {
 	m := http.NewServeMux()
@@ -122,6 +123,7 @@ func (a *App) Route() http.Handler {
 	m.Handle("GET /api/reports/{id}/preview", a.protect("viewer", a.reportPreview))
 	m.Handle("GET /api/users", a.protect("admin", a.usersList))
 	m.Handle("POST /api/users", a.protect("admin", a.usersCreate))
+	a.agentRoutes(m)
 	return a.audit(m)
 }
 func (a *App) audit(next http.Handler) http.Handler {

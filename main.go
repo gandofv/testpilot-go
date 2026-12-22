@@ -46,7 +46,7 @@ func main() {
 	}
 	fileServer := http.FileServer(http.FS(static))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/index.html" && r.URL.Path != "/app.css" && r.URL.Path != "/app.js" {
+		if r.URL.Path != "/" && r.URL.Path != "/index.html" && r.URL.Path != "/app.css" && r.URL.Path != "/app.js" && r.URL.Path != "/agent.js" && r.URL.Path != "/agent.css" {
 			http.NotFound(w, r)
 			return
 		}

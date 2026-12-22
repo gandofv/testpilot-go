@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,6 +58,10 @@ func (a *App) startRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
+	a.beginRun(w, id, nil)
+}
+func (a *App) beginRun(w http.ResponseWriter, id int64, plan *agentPlan) {
+	var cases []Case
 	a.runsMu.Lock()
 	if a.active[id] {
 		a.runsMu.Unlock()
@@ -66,7 +71,7 @@ func (a *App) startRun(w http.ResponseWriter, r *http.Request) {
 	a.active[id] = true
 	a.runsMu.Unlock()
 	var run Execution
-	err = a.Store.Update(func(d *Data) error {
+	err := a.Store.Update(func(d *Data) error {
 		for i, t := range d.Tasks {
 			if t.ID != id {
 				continue
@@ -74,19 +79,30 @@ func (a *App) startRun(w http.ResponseWriter, r *http.Request) {
 			if t.Status == "running" {
 				return errors.New("任务正在执行")
 			}
-			count := 0
 			for _, c := range d.Cases {
-				for _, s := range d.Suites {
-					if s.ID == c.SuiteID && s.ProjectID == t.ProjectID {
-						count++
+				for _, suite := range d.Suites {
+					if suite.ID == c.SuiteID && suite.ProjectID == t.ProjectID {
+						cases = append(cases, c)
 						break
 					}
 				}
 			}
-			if count == 0 {
+			if plan != nil {
+				var err error
+				cases, err = a.selectCases(cases, plan)
+				if err != nil {
+					return err
+				}
+			}
+			if plan == nil {
+				if err := validateDependencies(cases); err != nil {
+					return err
+				}
+			}
+			if len(cases) == 0 {
 				return errors.New("所属项目还没有测试用例")
 			}
-			run = Execution{ID: d.ID(), TaskID: id, TaskName: t.Name, Status: "running", Total: count, StartedAt: now()}
+			run = Execution{ID: d.ID(), TaskID: id, TaskName: t.Name, Status: "running", Total: len(cases), StartedAt: now(), Agent: plan != nil}
 			d.Executions = append(d.Executions, run)
 			d.Tasks[i].Status = "running"
 			return nil
@@ -100,70 +116,50 @@ func (a *App) startRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	go a.execute(run)
+	go a.execute(run, cases, plan)
 	send(w, 202, run)
 }
-func (a *App) execute(run Execution) {
+func (a *App) execute(run Execution, cases []Case, plan *agentPlan) {
 	defer func() { a.runsMu.Lock(); delete(a.active, run.TaskID); a.runsMu.Unlock() }()
 	a.writeLog(run.ID, "INFO", "执行开始 · "+run.TaskName)
-	snapshot := a.Store.Snapshot()
-	var projectID int64
-	for _, t := range snapshot.Tasks {
-		if t.ID == run.TaskID {
-			projectID = t.ProjectID
-		}
-	}
-	suites := map[int64]bool{}
-	for _, s := range snapshot.Suites {
-		if s.ProjectID == projectID {
-			suites[s.ID] = true
-		}
-	}
-	pass, failed := 0, 0
-	for _, c := range snapshot.Cases {
-		if !suites[c.SuiteID] {
-			continue
-		}
-		a.writeLog(run.ID, "INFO", fmt.Sprintf("[%s] %s %s", c.Priority, c.Method, c.Name))
-		err := a.runCase(c)
-		if err != nil {
-			failed++
-			a.writeLog(run.ID, "ERROR", fmt.Sprintf("FAIL · %s · %v", c.Name, err))
-		} else {
-			pass++
-			a.writeLog(run.ID, "SUCCESS", "PASS · "+c.Name)
-		}
-	}
-	status := "passed"
-	if failed > 0 {
-		status = "failed"
+	a.runWorkflow(&run, cases, plan)
+	run.Status = "passed"
+	if run.Failed+run.Skipped > 0 {
+		run.Status = "failed"
 	}
 	finished := now()
 	if err := a.Store.Update(func(d *Data) error {
 		for i := range d.Executions {
 			if d.Executions[i].ID == run.ID {
-				d.Executions[i].Status = status
-				d.Executions[i].Passed = pass
-				d.Executions[i].Failed = failed
+				d.Executions[i] = run
 				d.Executions[i].FinishedAt = &finished
 				break
 			}
 		}
 		for i := range d.Tasks {
 			if d.Tasks[i].ID == run.TaskID {
-				d.Tasks[i].Status = status
+				d.Tasks[i].Status = run.Status
 				break
 			}
+		}
+		if plan != nil && plan.AutoBug {
+			fileFailures(d, run)
 		}
 		return nil
 	}); err != nil {
 		a.writeLog(run.ID, "ERROR", "持久化运行结果失败: "+err.Error())
 	}
-	a.writeLog(run.ID, "INFO", fmt.Sprintf("执行完成 · %d 通过 / %d 失败", pass, failed))
+	a.writeLog(run.ID, "INFO", fmt.Sprintf("执行完成 · %d 通过 / %d 失败 / %d 跳过", run.Passed, run.Failed, run.Skipped))
 }
 func (a *App) targetAllowed(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	if strings.ContainsAny(u.Path, "\\%") || strings.Contains(strings.ToLower(u.RawPath), "%2f") || strings.Contains(u.Path, "//") {
+		return false
+	}
+	if clean := strings.TrimSuffix(u.Path, "/"); clean != "" && path.Clean(clean) != clean {
 		return false
 	}
 	for _, prefix := range a.AllowTargets {
@@ -177,36 +173,50 @@ func (a *App) targetAllowed(raw string) bool {
 	}
 	return false
 }
-func (a *App) runCase(c Case) error {
+func (a *App) requestCase(c Case, bearer string, result *CaseResult) ([]byte, string) {
 	if !a.targetAllowed(c.URL) {
-		return fmt.Errorf("目标地址未在 TEST_TARGET_ALLOWLIST 中: %s", c.URL)
+		return nil, "blocked"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, c.Method, c.URL, strings.NewReader(c.Body))
 	if err != nil {
-		return err
+		return nil, "request"
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	if c.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, MaxIdleConnsPerHost: 2}}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, "timeout"
+		}
+		return nil, "network"
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1024*1024))
+	result.Actual = res.StatusCode
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return err
+		return nil, "read"
+	}
+	result.Bytes = len(body)
+	result.ContentType = strings.SplitN(res.Header.Get("Content-Type"), ";", 2)[0]
+	switch result.ContentType {
+	case "application/json", "text/html", "text/plain", "application/xml", "application/problem+json", "":
+	default:
+		result.ContentType = "other"
 	}
 	if res.StatusCode != c.ExpectedStatus {
-		return fmt.Errorf("期望 HTTP %d，实际 HTTP %d", c.ExpectedStatus, res.StatusCode)
+		return nil, "status"
 	}
 	if c.ExpectContains != "" && !strings.Contains(string(body), c.ExpectContains) {
-		return fmt.Errorf("响应未包含预期内容 %q", c.ExpectContains)
+		return nil, "content"
 	}
-	return nil
+	return body, ""
 }
 func (a *App) executionStream(w http.ResponseWriter, r *http.Request) {
 	id, err := idParam(r)
