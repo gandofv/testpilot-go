@@ -18,6 +18,7 @@ import (
 
 type App struct {
 	ai           modelClient
+	evalMu       sync.Mutex
 	Store        *Store
 	ReportsDir   string
 	AllowTargets []string
@@ -124,6 +125,7 @@ func (a *App) Route() http.Handler {
 	m.Handle("GET /api/users", a.protect("admin", a.usersList))
 	m.Handle("POST /api/users", a.protect("admin", a.usersCreate))
 	a.agentRoutes(m)
+	a.evaluationRoutes(m)
 	return a.audit(m)
 }
 func (a *App) audit(next http.Handler) http.Handler {

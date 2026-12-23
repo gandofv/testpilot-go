@@ -52,6 +52,10 @@ func groqOptions(payload map[string]any, out any) error {
 	case *analysisReport:
 		name, maxTokens = "failure_analysis", 1400
 		fields = map[string]any{"summary": text}
+	case *evalResponse:
+		name, maxTokens = "evaluation_predictions", 1800
+		item := strictObject(map[string]any{"id": text, "label": map[string]any{"type": "string", "enum": evalLabels}})
+		fields = map[string]any{"predictions": map[string]any{"type": "array", "items": item}}
 	case *connectionCheck:
 		name, maxTokens = "connection_test", 256
 		fields = map[string]any{"status": text}

@@ -102,17 +102,18 @@ type PublicUser struct {
 func (u User) Public() PublicUser { return PublicUser{u.ID, u.Username, u.DisplayName, u.Role} }
 
 type Data struct {
-	Bugs       []Bug       `json:"bugs,omitempty"`
-	NextID     int64       `json:"nextId"`
-	Projects   []Project   `json:"projects"`
-	Tasks      []Task      `json:"tasks"`
-	Suites     []Suite     `json:"suites"`
-	Cases      []Case      `json:"cases"`
-	Steps      []Step      `json:"steps"`
-	Executions []Execution `json:"executions"`
-	Logs       []Log       `json:"logs"`
-	Reports    []Report    `json:"reports"`
-	Users      []User      `json:"users"`
+	Evaluations []EvalRun   `json:"evaluations,omitempty"`
+	Bugs        []Bug       `json:"bugs,omitempty"`
+	NextID      int64       `json:"nextId"`
+	Projects    []Project   `json:"projects"`
+	Tasks       []Task      `json:"tasks"`
+	Suites      []Suite     `json:"suites"`
+	Cases       []Case      `json:"cases"`
+	Steps       []Step      `json:"steps"`
+	Executions  []Execution `json:"executions"`
+	Logs        []Log       `json:"logs"`
+	Reports     []Report    `json:"reports"`
+	Users       []User      `json:"users"`
 }
 
 func (d *Data) ID() int64 { d.NextID++; return d.NextID }

@@ -178,3 +178,38 @@ async function agentAction(action,id){
     }
   }finally{current.busy=false;if(state.page==='agent'&&current===lab)render()}
 }
+
+let evalBusy=false;
+function evaluation(){
+ const runs=state.data.evaluations||[], r=runs[0], configured=state.data.agent?.model;
+ const actions=canEdit()? `<button class="btn secondary" data-action="eval-run" ${evalBusy?'disabled':''}>运行规则评测</button>
+ <button class="btn primary" data-action="eval-ai" ${evalBusy||!configured?'disabled':''}>${ico('play')} 对照评测</button>`:'';
+ const pct=(n,d)=>d?Math.round(100*n/d)+'%':'—';
+ const cards=(m,title,ms)=>m?`<div class="stats-grid">${stat(title+' 分类准确率',pct(m.correct,m.total),'chart','indigo',m.correct+'/'+m.total)}
+ ${stat('故障检测准确率',pct(m.detectionCorrect,m.total),'check','green','包含正常样本')}
+ ${stat('漏报 / 误报',m.falseNegative+' / '+m.falsePositive,'test','orange','已知标签对照')}
+ ${stat('分类阶段耗时',ms+' ms','clock','blue','不含 HTTP 采集')}</div>`:'';
+ return `${section('Agent 评测中心','Synthetic API benchmark · 固定场景，独立标签，真实测量',actions)}
+ <div class="ag-note">10 条固定的合成 HTTP 场景（8 故障 + 2 正常）。两种模式共用实际 HTTP 观测，比较分类和检测，不代表自主探索或真实生产缺陷发现率。不会执行外部业务接口。</div>
+ ${evalBusy?'<div role="status" class="ag-note">评测进行中，请等待实际结果…</div>':''}
+ ${!configured?'<div class="ag-note">未配置模型。仅本地规则可运行；不会模拟 AI 分数。</div>':''}
+ ${r?`<h2>最近一次 · ${safe(humanDate(r.createdAt))}</h2>
+ <p>套件 ${safe(r.suite)} · HTTP 观测采集 ${safe(r.httpMs)} ms · 模型状态：${safe(({completed:'完成',failed:'失败',unavailable:'不可用',not_requested:'未请求'})[r.modelStatus]||r.modelStatus)} ${safe(r.modelName||'')}</p>
+ ${r.modelError?`<div class="ag-note">${safe(r.modelError)}</div>`:''}
+ ${cards(r.ruleMetrics,'规则',r.ruleMs)}${cards(r.modelMetrics,'AI',r.modelMs)}
+ <div class="ag-note">成本与 Token：暂未采集，不能据此推断花费。规则标签按现有诊断分支归类；AI 输出由固定标签评分。</div>
+ ${tablePanel('逐条评测证据','Truth 独立于模型，结果按固定标签精确匹配',['场景','观测 HTTP / 类型','标准标签','规则','AI'],r.rows.map(row=>`<tr><td>${safe(row.observation.id)} · ${safe(row.name)}</td><td>${safe(row.observation.actual)} / ${safe(row.observation.kind||'pass')}</td><td>${safe(row.truth)}</td><td>${safe(row.rule)} ${row.rule===row.truth?'✓':'✗'}</td><td>${row.model?safe(row.model)+(row.model===row.truth?' ✓':' ✗'):'—'}</td></tr>`))}
+ `:empty('等待第一次评测','执行规则评测或配置模型后执行对照评测')}
+ ${tablePanel('评测历史','最多保留最近 30 次',['时间','套件','规则准确率','模型准确率','状态'],runs.map(v=>`<tr><td>${safe(humanDate(v.createdAt))}</td><td>${safe(v.suite)}</td><td>${safe(pct(v.ruleMetrics.correct,v.ruleMetrics.total))}</td><td>${v.modelMetrics?safe(pct(v.modelMetrics.correct,v.modelMetrics.total)):'—'}</td><td>${safe(v.modelStatus)}</td></tr>`))}
+ `;
+}
+async function runEvaluation(useAI){
+ if(evalBusy)return;
+ evalBusy=true;render();
+ try{
+ const run=await api('/api/agent/evaluation',{method:'POST',body:{useAI}});
+ state.data.evaluations=[run,...(state.data.evaluations||[])].slice(0,30);
+ notify('评测已保存');
+ }catch(err){notify(err.message,'error')}
+ finally{evalBusy=false;if(state.page==='evaluation')render();}
+}
