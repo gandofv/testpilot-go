@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +19,30 @@ type connectionCheck struct {
 type decision struct {
 	ID int64 `json:"id"`
 }
+
+// A planner can choose an existing ID only, never supply a URL or request.
+func (d *decision) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	opening, err := dec.Token()
+	if err != nil || opening != json.Delim('{') || !dec.More() {
+		return errInvalidDecision
+	}
+	key, err := dec.Token()
+	if err != nil || key != "id" {
+		return errInvalidDecision
+	}
+	var id int64
+	if err := dec.Decode(&id); err != nil || id <= 0 || dec.More() {
+		return errInvalidDecision
+	}
+	closing, err := dec.Token()
+	if err != nil || closing != json.Delim('}') {
+		return errInvalidDecision
+	}
+	d.ID = id
+	return nil
+}
+
 type analysisReport struct {
 	Summary string `json:"summary"`
 }

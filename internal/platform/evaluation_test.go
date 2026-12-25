@@ -16,11 +16,12 @@ func TestEvaluationOffline(t *testing.T) {
 	}
 	var history []EvalRun
 	agentAPI(t, a, "GET", "/api/agent/evaluation", nil, &history, 200)
-	if len(history) != 1 || history[0].ID != run.ID {
+	if len(history) != 1 || history[0].ID != run.ID || history[0].Workflow == nil || history[0].Workflow.Correct != 9 {
 		t.Fatalf("history %+v", history)
 	}
-	if len(a.Store.Snapshot().Executions) != 0 {
-		t.Fatal("evaluation must not write execution history")
+	state := a.Store.Snapshot()
+	if len(state.Executions) != 0 || len(state.Bugs) != 0 || len(state.Logs) != 0 {
+		t.Fatal("evaluation must not write real execution history, logs or tickets")
 	}
 }
 func TestEvaluationModelAndInvalid(t *testing.T) {

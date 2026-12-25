@@ -102,7 +102,7 @@ func TestGroqStructuredAPI(t *testing.T) {
 	if len(drafts.Cases) != 1 || drafts.Cases[0].URL != "http://localhost:8080/api/health" {
 		t.Fatal(drafts)
 	}
-	choice, err := a.ai.choose("smoke", a.Store.Snapshot().Cases, nil)
+	choice, err := a.ai.choose(context.Background(), "smoke", a.Store.Snapshot().Cases, nil)
 	if err != nil || choice.ID != 10 {
 		t.Fatal(choice, err)
 	}

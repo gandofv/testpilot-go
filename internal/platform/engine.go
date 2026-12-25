@@ -177,7 +177,11 @@ func (a *App) requestCase(c Case, bearer string, result *CaseResult) ([]byte, st
 	if !a.targetAllowed(c.URL) {
 		return nil, "blocked"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	timeout := a.requestTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, c.Method, c.URL, strings.NewReader(c.Body))
 	if err != nil {
@@ -189,7 +193,7 @@ func (a *App) requestCase(c Case, bearer string, result *CaseResult) ([]byte, st
 	if c.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}}
+	client := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}}
 	res, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -201,6 +205,9 @@ func (a *App) requestCase(c Case, bearer string, result *CaseResult) ([]byte, st
 	result.Actual = res.StatusCode
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, "timeout"
+		}
 		return nil, "read"
 	}
 	result.Bytes = len(body)

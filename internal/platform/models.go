@@ -52,20 +52,32 @@ type Step struct {
 	Expected    string    `json:"expected"`
 	CreatedAt   time.Time `json:"createdAt"`
 }
+
+// WorkflowMetrics records actual agent execution, not model quality.
+type WorkflowMetrics struct {
+	PlannerAttempts int    `json:"plannerAttempts"`
+	PlannerInvalid  int    `json:"plannerInvalid"`
+	PlannerErrors   int    `json:"plannerErrors"`
+	Fallback        string `json:"fallback,omitempty"`
+	RetryAttempts   int    `json:"retryAttempts"`
+	RetryRecovered  int    `json:"retryRecovered"`
+	ElapsedMs       int64  `json:"elapsedMs"`
+}
 type Execution struct {
-	Agent      bool         `json:"agent,omitempty"`
-	Summary    string       `json:"summary,omitempty"`
-	Results    []CaseResult `json:"results,omitempty"`
-	Skipped    int          `json:"skipped,omitempty"`
-	ID         int64        `json:"id"`
-	TaskID     int64        `json:"taskId"`
-	TaskName   string       `json:"taskName"`
-	Status     string       `json:"status"`
-	Total      int          `json:"total"`
-	Passed     int          `json:"passed"`
-	Failed     int          `json:"failed"`
-	StartedAt  time.Time    `json:"startedAt"`
-	FinishedAt *time.Time   `json:"finishedAt,omitempty"`
+	Workflow   *WorkflowMetrics `json:"workflow,omitempty"`
+	Agent      bool             `json:"agent,omitempty"`
+	Summary    string           `json:"summary,omitempty"`
+	Results    []CaseResult     `json:"results,omitempty"`
+	Skipped    int              `json:"skipped,omitempty"`
+	ID         int64            `json:"id"`
+	TaskID     int64            `json:"taskId"`
+	TaskName   string           `json:"taskName"`
+	Status     string           `json:"status"`
+	Total      int              `json:"total"`
+	Passed     int              `json:"passed"`
+	Failed     int              `json:"failed"`
+	StartedAt  time.Time        `json:"startedAt"`
+	FinishedAt *time.Time       `json:"finishedAt,omitempty"`
 }
 type Log struct {
 	ID          int64     `json:"id"`

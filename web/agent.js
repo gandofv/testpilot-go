@@ -87,10 +87,14 @@ function runView(sets,task,model){
   </div>`;
 }
 
+function workflowFallback(reason){
+ return ({unavailable:'未配置模型',invalid_decision:'拒绝无效选择',model_error:'模型服务异常',diagnosis_error:'模型诊断不可用'})[reason]||reason||'无';
+}
 function diagnosis(e){
   if(!e.results?.length)return '';
   const failures=e.results.filter(r=>r.kind&& !['skipped','blocked','request'].includes(r.kind));
   return `<div class="ag ag-results">${panel('执行诊断',`${e.agent?'Agent 调度':'常规执行'} · ${e.skipped||0} 条跳过 · 诊断为排查建议`,`
+    ${e.workflow?`<div class="ag-note"><b>执行可靠性</b> · 调度请求 ${safe(e.workflow.plannerAttempts)} 次，拒绝无效选择 ${safe(e.workflow.plannerInvalid)} 次，模型服务异常 ${safe(e.workflow.plannerErrors)} 次 · 降级：${safe(workflowFallback(e.workflow.fallback))} · 复测恢复 ${safe(e.workflow.retryRecovered)}/${safe(e.workflow.retryAttempts)} · ${safe(e.workflow.elapsedMs)} ms（首次结果不变）</div>`:''}
     ${e.summary?`<div class="ag-note"><b>模型分析</b><br>${safe(e.summary)}</div>`:''}
     ${e.results.map(r=>`<div class="ag-draft"><div class="ag-line">${badge(r.kind==='skipped'?'跳过':r.kind?'failed':'passed')}<b>#${r.caseId} ${safe(r.name)}</b>
     <small>${safe(r.method)} · 预期 ${r.expected} / 实际 ${r.actual||'—'} · ${r.elapsedMs} ms ${r.contentType?` · ${safe(r.contentType)} · ${r.bytes} B`:''}</small></div>
@@ -179,6 +183,24 @@ async function agentAction(action,id){
   }finally{current.busy=false;if(state.page==='agent'&&current===lab)render()}
 }
 
+// The execution suite measures the real scheduler with injected fixtures.
+// Keep results distinct from diagnosis scores and external model accuracy.
+function workflowEvaluation(w){
+ if(!w)return '<div class="ag-note">此历史记录早于执行可靠性评测，重新运行可获取新数据。</div>';
+ const ratio=w.plannerAttempts?Math.round(100*w.plannerInvalid/w.plannerAttempts)+'%':'—';
+ const notes=(xs)=>safe((xs||[]).join(' → ')||'—');
+ return `<h2>执行可靠性 · ${safe(w.suite)}</h2>
+ <div class="ag-note">固定合成链路，真实执行调度器与本地 HTTP；模型输出为确定性模拟，不是实际模型能力。通过指行为与独立预期相符，故意失败的用例不计为评测失败。真实请求仅发往临时回环服务。</div>
+ <div class="stats-grid">
+ ${stat('场景通过',w.correct+'/'+w.total,'check','green','独立预期检查')}
+ ${stat('无效选择率',ratio,'test','orange',w.plannerInvalid+'/'+w.plannerAttempts+' 次模拟调度；服务异常 '+w.plannerErrors+' 次')}
+ ${stat('复测恢复',w.retryRecovered+'/'+w.retryAttempts,'pulse','indigo','首次失败保留')}
+ ${stat('执行套件耗时',w.elapsedMs+' ms','clock','blue','含本地 HTTP、日志和复测')}
+ </div>
+ <p class="muted">所选用例：${safe(w.casesPassed)} 通过 · ${safe(w.casesFailed)} 失败 · ${safe(w.casesSkipped)} 跳过（含预设故障）</p>
+ ${tablePanel('逐条执行证据','预期与实际请求、结果、降级及复测均独立核对',['场景','结果','降级 / 复测','证据'],(w.rows||[]).map(row=>`<tr><td>${safe(row.id)} · ${safe(row.name)}</td><td>${row.passed?'✓ 通过':'✗ 失败'}</td><td>${safe(workflowFallback(row.metrics.fallback))} · ${safe(row.metrics.retryRecovered)}/${safe(row.metrics.retryAttempts)}</td><td><details><summary>查看证据</summary><div>预期：${notes(row.expected)}</div><div>实际：${notes(row.actual)}</div><div>预期 HTTP：${notes(row.expectedRequests)}</div><div>实际 HTTP：${notes(row.requests)}</div><div>调度：${safe(row.metrics.plannerAttempts)} 次；无效 ${safe(row.metrics.plannerInvalid)} 次；异常 ${safe(row.metrics.plannerErrors)} 次</div><div>${notes(row.checks)}</div></details></td></tr>`))}
+ `;
+}
 let evalBusy=false;
 function evaluation(){
  const runs=state.data.evaluations||[], r=runs[0], configured=state.data.agent?.model;
@@ -189,18 +211,19 @@ function evaluation(){
  ${stat('故障检测准确率',pct(m.detectionCorrect,m.total),'check','green','包含正常样本')}
  ${stat('漏报 / 误报',m.falseNegative+' / '+m.falsePositive,'test','orange','已知标签对照')}
  ${stat('分类阶段耗时',ms+' ms','clock','blue','不含 HTTP 采集')}</div>`:'';
- return `${section('Agent 评测中心','Synthetic API benchmark · 固定场景，独立标签，真实测量',actions)}
- <div class="ag-note">10 条固定的合成 HTTP 场景（8 故障 + 2 正常）。两种模式共用实际 HTTP 观测，比较分类和检测，不代表自主探索或真实生产缺陷发现率。不会执行外部业务接口。</div>
+ return `${section('Agent 评测中心','分类评测 + 完整执行链路 · 独立预期，真实测量',actions)}
+ <div class="ag-note">10 条固定的合成 HTTP 场景（8 故障 + 2 正常）。两种模式共用实际 HTTP 观测，比较分类和检测，不代表自主探索或真实生产缺陷发现率。不会执行外部业务接口。另附 9 条完整执行可靠性场景，采用本地模拟模型响应。</div>
  ${evalBusy?'<div role="status" class="ag-note">评测进行中，请等待实际结果…</div>':''}
- ${!configured?'<div class="ag-note">未配置模型。仅本地规则可运行；不会模拟 AI 分数。</div>':''}
+ ${!configured?'<div class="ag-note">未配置真实模型。诊断仅运行规则；执行可靠性仍使用本地确定性场景，不产生真实 AI 分数。</div>':''}
  ${r?`<h2>最近一次 · ${safe(humanDate(r.createdAt))}</h2>
  <p>套件 ${safe(r.suite)} · HTTP 观测采集 ${safe(r.httpMs)} ms · 模型状态：${safe(({completed:'完成',failed:'失败',unavailable:'不可用',not_requested:'未请求'})[r.modelStatus]||r.modelStatus)} ${safe(r.modelName||'')}</p>
  ${r.modelError?`<div class="ag-note">${safe(r.modelError)}</div>`:''}
  ${cards(r.ruleMetrics,'规则',r.ruleMs)}${cards(r.modelMetrics,'AI',r.modelMs)}
  <div class="ag-note">成本与 Token：暂未采集，不能据此推断花费。规则标签按现有诊断分支归类；AI 输出由固定标签评分。</div>
  ${tablePanel('逐条评测证据','Truth 独立于模型，结果按固定标签精确匹配',['场景','观测 HTTP / 类型','标准标签','规则','AI'],r.rows.map(row=>`<tr><td>${safe(row.observation.id)} · ${safe(row.name)}</td><td>${safe(row.observation.actual)} / ${safe(row.observation.kind||'pass')}</td><td>${safe(row.truth)}</td><td>${safe(row.rule)} ${row.rule===row.truth?'✓':'✗'}</td><td>${row.model?safe(row.model)+(row.model===row.truth?' ✓':' ✗'):'—'}</td></tr>`))}
+ ${workflowEvaluation(r.workflow)}
  `:empty('等待第一次评测','执行规则评测或配置模型后执行对照评测')}
- ${tablePanel('评测历史','最多保留最近 30 次',['时间','套件','规则准确率','模型准确率','状态'],runs.map(v=>`<tr><td>${safe(humanDate(v.createdAt))}</td><td>${safe(v.suite)}</td><td>${safe(pct(v.ruleMetrics.correct,v.ruleMetrics.total))}</td><td>${v.modelMetrics?safe(pct(v.modelMetrics.correct,v.modelMetrics.total)):'—'}</td><td>${safe(v.modelStatus)}</td></tr>`))}
+ ${tablePanel('评测历史','最多保留最近 30 次',['时间','套件','规则准确率','模型准确率','执行场景','状态'],runs.map(v=>`<tr><td>${safe(humanDate(v.createdAt))}</td><td>${safe(v.suite)}</td><td>${safe(pct(v.ruleMetrics.correct,v.ruleMetrics.total))}</td><td>${v.modelMetrics?safe(pct(v.modelMetrics.correct,v.modelMetrics.total)):'—'}</td><td>${v.workflow?safe(v.workflow.correct+'/'+v.workflow.total):'—'}</td><td>${safe(v.modelStatus)}</td></tr>`))}
  `;
 }
 async function runEvaluation(useAI){

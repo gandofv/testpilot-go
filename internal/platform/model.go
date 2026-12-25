@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+var errInvalidModelOutput = errors.New("模型未返回符合要求的 JSON")
+var errInvalidDecision = errors.New("模型选择不在就绪用例范围内")
+
 type modelClient struct{ endpoint, key, model string }
 
 func configuredModel() modelClient {
@@ -92,7 +95,7 @@ func (m modelClient) ask(ctx context.Context, instruction string, data, out any)
 	text := strings.TrimSpace(result.Choices[0].Message.Content)
 	text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "```json"), "```"))
 	if json.Unmarshal([]byte(text), out) != nil {
-		return errors.New("模型未返回有效 JSON，请缩小需求后重试")
+		return errInvalidModelOutput
 	}
 	return nil
 }
@@ -107,13 +110,13 @@ func evidence(results []CaseResult) []CaseResult {
 	return data
 }
 
-func (m modelClient) choose(goal string, ready []Case, done []CaseResult) (Case, error) {
+func (m modelClient) choose(ctx context.Context, goal string, ready []Case, done []CaseResult) (Case, error) {
 	options := []map[string]any{}
 	for _, c := range ready {
 		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "priority": c.Priority, "method": c.Method})
 	}
 	var answer decision
-	err := m.ask(context.Background(), `Select one next ready test based on the goal, failures and coverage. Return {"id":number} using only a ready id.`, map[string]any{"goal": goal, "ready": options, "observations": evidence(done)}, &answer)
+	err := m.ask(ctx, `Select one next ready test based on the goal, failures and coverage. Return {"id":number} using only a ready id.`, map[string]any{"goal": goal, "ready": options, "observations": evidence(done)}, &answer)
 	if err != nil {
 		return Case{}, err
 	}
@@ -122,7 +125,7 @@ func (m modelClient) choose(goal string, ready []Case, done []CaseResult) (Case,
 			return c, nil
 		}
 	}
-	return Case{}, errors.New("模型选择无效")
+	return Case{}, errInvalidDecision
 }
 
 func (m modelClient) analyze(results []CaseResult) (string, error) {

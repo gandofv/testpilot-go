@@ -61,18 +61,19 @@ type EvalMetrics struct {
 	Total            int `json:"total"`
 }
 type EvalRun struct {
-	ID           int64        `json:"id"`
-	CreatedAt    time.Time    `json:"createdAt"`
-	Suite        string       `json:"suite"`
-	ModelName    string       `json:"modelName,omitempty"`
-	ModelStatus  string       `json:"modelStatus"`
-	ModelError   string       `json:"modelError,omitempty"`
-	RuleMs       int64        `json:"ruleMs"`
-	HTTPMs       int64        `json:"httpMs"`
-	ModelMs      *int64       `json:"modelMs,omitempty"`
-	RuleMetrics  EvalMetrics  `json:"ruleMetrics"`
-	ModelMetrics *EvalMetrics `json:"modelMetrics,omitempty"`
-	Rows         []EvalRow    `json:"rows"`
+	Workflow     *WorkflowEvaluation `json:"workflow,omitempty"`
+	ID           int64               `json:"id"`
+	CreatedAt    time.Time           `json:"createdAt"`
+	Suite        string              `json:"suite"`
+	ModelName    string              `json:"modelName,omitempty"`
+	ModelStatus  string              `json:"modelStatus"`
+	ModelError   string              `json:"modelError,omitempty"`
+	RuleMs       int64               `json:"ruleMs"`
+	HTTPMs       int64               `json:"httpMs"`
+	ModelMs      *int64              `json:"modelMs,omitempty"`
+	RuleMetrics  EvalMetrics         `json:"ruleMetrics"`
+	ModelMetrics *EvalMetrics        `json:"modelMetrics,omitempty"`
+	Rows         []EvalRow           `json:"rows"`
 }
 
 func ruleEval(o EvalObservation) string {
@@ -221,6 +222,12 @@ func (a *App) runEvaluation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	workflow, err := evaluateWorkflows()
+	if err != nil {
+		fail(w, 500, "无法运行隔离执行评测")
+		return
+	}
+	run.Workflow = workflow
 	if err := a.Store.Update(func(d *Data) error {
 		run.ID = d.ID()
 		d.Evaluations = append(d.Evaluations, run)

@@ -63,10 +63,6 @@ func (a *App) agentRoutes(m *http.ServeMux) {
 			fail(w, 400, "请提交 1–30 条已审核用例，目标不超过 2000 字节")
 			return
 		}
-		if p.UseAI && a.ai.name() == "" {
-			fail(w, 400, "尚未配置模型服务")
-			return
-		}
 		a.beginRun(w, id, &p)
 	}))
 	m.Handle("POST /api/agent/bugs/{id}", a.protect("editor", a.createBugs))

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,31 @@ func validateDependencies(cases []Case) error {
 			}
 		}
 	}
+	// Reject cycles before any write or read is issued. Missing runtime fields
+	// are handled separately as skipped dependents, not as graph cycles.
+	visited := map[int64]uint8{}
+	var visit func(Case) bool
+	visit = func(c Case) bool {
+		if visited[c.ID] == 1 {
+			return false
+		}
+		if visited[c.ID] == 2 {
+			return true
+		}
+		visited[c.ID] = 1
+		for _, ref := range references(c) {
+			if !visit(sources[ref[1]]) {
+				return false
+			}
+		}
+		visited[c.ID] = 2
+		return true
+	}
+	for _, c := range cases {
+		if !visit(c) {
+			return errors.New("检测到循环依赖，请先修正用例")
+		}
+	}
 	return nil
 }
 
@@ -131,8 +157,18 @@ func (a *App) runWorkflow(run *Execution, pending []Case, p *agentPlan) {
 	vars := variables{}
 
 	ai := p != nil && p.UseAI
-	decisions, retries := 0, 0
+	startWorkflow := time.Now()
+	metrics := &WorkflowMetrics{}
+	if p != nil {
+		run.Workflow = metrics
+		defer func() { metrics.ElapsedMs = time.Since(startWorkflow).Milliseconds() }()
+	}
 	log := func(level, msg string) { a.writeLog(run.ID, level, msg) }
+	if ai && a.ai.name() == "" {
+		metrics.Fallback = "unavailable"
+		log("WARN", "模型未配置，本轮按本地依赖顺序继续")
+		ai = false
+	}
 	if p != nil {
 		slices.SortStableFunc(pending, func(x, y Case) int { return strings.Compare(x.Priority, y.Priority) })
 		log("INFO", fmt.Sprintf("Agent 已锁定 %d 条用例，按依赖和优先级调度", len(pending)))
@@ -156,13 +192,20 @@ func (a *App) runWorkflow(run *Execution, pending []Case, p *agentPlan) {
 			break
 		}
 		chosen := ready[0]
-		if ai && len(ready) > 1 && decisions < 4 {
-			decisions++
-			next, err := a.ai.choose(p.Goal, ready, run.Results)
+		if ai && len(ready) > 1 && metrics.PlannerAttempts < 4 {
+			metrics.PlannerAttempts++
+			// The HTTP client has a bounded timeout; no automatic model retries.
+			next, err := a.ai.choose(context.Background(), p.Goal, ready, run.Results)
 			if err != nil {
+				if errors.Is(err, errInvalidDecision) || errors.Is(err, errInvalidModelOutput) {
+					metrics.PlannerInvalid++
+					metrics.Fallback = "invalid_decision"
+				} else {
+					metrics.PlannerErrors++
+					metrics.Fallback = "model_error"
+				}
 				log("WARN", "模型调度已暂停，本轮按本地依赖顺序继续 · "+err.Error())
 				ai = false
-				decisions = 4
 			} else {
 				chosen = next
 				log("INFO", fmt.Sprintf("模型选择已审核用例 #%d", chosen.ID))
@@ -185,13 +228,14 @@ func (a *App) runWorkflow(run *Execution, pending []Case, p *agentPlan) {
 			run.Failed++
 			r.History = compareHistory(history, *run, r)
 			log("ERROR", fmt.Sprintf("FAIL · %s · HTTP %d → %d · %s", c.Name, r.Expected, r.Actual, r.Diagnosis))
-			if p != nil && p.Retry && retries < 3 && readonly(c) && (k == "timeout" || k == "network" || r.Actual >= 500) {
-				retries++
+			if p != nil && p.Retry && metrics.RetryAttempts < 3 && readonly(c) && (k == "timeout" || k == "network" || r.Actual >= 500) {
+				metrics.RetryAttempts++
 				time.Sleep(200 * time.Millisecond)
 				var probe CaseResult
 				_, again := a.requestCase(c, token, &probe)
 				r.Retry = fmt.Sprintf("复测仍失败（%s，HTTP %d）", again, probe.Actual)
 				if again == "" {
+					metrics.RetryRecovered++
 					r.Retry = "复测通过，首次失败仍保留，建议排查间歇性异常。"
 				}
 				log("INFO", r.Retry)
@@ -216,6 +260,9 @@ func (a *App) runWorkflow(run *Execution, pending []Case, p *agentPlan) {
 		log("INFO", "正在分析失败类别与历史结果")
 		summary, err := a.ai.analyze(run.Results)
 		if err != nil {
+			if metrics.Fallback == "" {
+				metrics.Fallback = "diagnosis_error"
+			}
 			log("WARN", "模型诊断不可用，已保留本地逐条分析")
 		} else {
 			run.Summary = summary

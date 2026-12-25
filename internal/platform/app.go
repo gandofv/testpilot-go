@@ -17,17 +17,18 @@ import (
 )
 
 type App struct {
-	ai           modelClient
-	evalMu       sync.Mutex
-	Store        *Store
-	ReportsDir   string
-	AllowTargets []string
-	SecureCookie bool
-	sessionsMu   sync.Mutex
-	sessions     map[string]session
-	events       *EventHub
-	runsMu       sync.Mutex
-	active       map[int64]bool
+	ai             modelClient
+	requestTimeout time.Duration // zero uses the production default; isolated fixtures can shorten it
+	evalMu         sync.Mutex
+	Store          *Store
+	ReportsDir     string
+	AllowTargets   []string
+	SecureCookie   bool
+	sessionsMu     sync.Mutex
+	sessions       map[string]session
+	events         *EventHub
+	runsMu         sync.Mutex
+	active         map[int64]bool
 }
 type session struct {
 	UserID int64
